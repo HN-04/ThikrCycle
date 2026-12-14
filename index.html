@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ThikrCycle — Adhkar, Tasbih &amp; Cycle Companion</title>
+    <meta name="description" content="ThikrCycle: a serene Muslim women's spiritual companion featuring a period tracker, personalized adhkar schedule around prayer times, interactive digital tasbih with Tasbih Challenge, and custom dua builder." />
+    <meta property="og:title" content="ThikrCycle — Adhkar, Tasbih &amp; Cycle Companion" />
+    <meta property="og:description" content="ThikrCycle: a serene Muslim women's spiritual companion featuring a period tracker, personalized adhkar schedule around prayer times, interactive digital tasbih with Tasbih Challenge, and custom dua builder." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('thikrcycle_theme');
+          if (saved === 'dark') {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-white text-[#1C191A] dark:bg-[#141213] dark:text-[#F4EFF0] antialiased selection:bg-[#EBDCE0] selection:text-[#3B1E2E] dark:selection:bg-[#5E3A43] dark:selection:text-[#F4EFF0]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

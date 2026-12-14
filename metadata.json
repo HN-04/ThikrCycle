@@ -1,0 +1,6 @@
+{
+  "name": "Sakinah — Adhkar, Tasbih & Cycle Sanctuary",
+  "description": "A serene Muslim women's spiritual companion featuring a period tracker, personalized adhkar schedule around prayer times, interactive digital tasbih with Tasbih Challenge, custom dua builder, and authentic Islamic purification education.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

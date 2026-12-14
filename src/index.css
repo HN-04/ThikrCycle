@@ -1,0 +1,175 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-arabic: 'Amiri', 'Traditional Arabic', serif;
+
+    /* Light mode pastel pearl tasbih tokens */
+    --bead-pink-light: #FFF3F7;
+    --bead-pink-mid: #F9B8C9;
+    --bead-pink-deep: #E594AA;
+    --bead-pink-stroke: #D38298;
+
+    --bead-blue-light: #F3F9FF;
+    --bead-blue-mid: #C5E1FF;
+    --bead-blue-deep: #97C0EC;
+    --bead-blue-stroke: #84AEDB;
+
+    --bead-lavender-light: #F8F4FF;
+    --bead-lavender-mid: #D6C6FA;
+    --bead-lavender-deep: #B19CE5;
+    --bead-lavender-stroke: #9C86D4;
+
+    --bead-mint-light: #F2FCF8;
+    --bead-mint-mid: #BCEAD7;
+    --bead-mint-deep: #8CCDB3;
+    --bead-mint-stroke: #78B99F;
+
+    --bead-peach-light: #FFF6F1;
+    --bead-peach-mid: #FDD0BC;
+    --bead-peach-deep: #EAAC91;
+    --bead-peach-stroke: #D7987C;
+
+    --tasbih-cord-circle: #E8D4D0;
+    --tasbih-cord-arc: #D2ACA9;
+    --tasbih-cord-tassel: #CDA6A2;
+    --tasbih-cord-progress: #F29DB6;
+    --tasbih-active-stroke: #FFFFFF;
+    --tasbih-active-ring: #F398B3;
+    --tasbih-sparkle: #F59AB4;
+    --tasbih-ripple: #F28AA8;
+    --tasbih-glow: #F68DA9;
+  }
+
+  html.dark {
+    color-scheme: dark;
+
+    /* Dark mode deep pearlescent tasbih tokens */
+    --bead-pink-light: #E2A2B7;
+    --bead-pink-mid: #A5536E;
+    --bead-pink-deep: #6B2D43;
+    --bead-pink-stroke: #C4738E;
+
+    --bead-blue-light: #A8C4EA;
+    --bead-blue-mid: #5679B0;
+    --bead-blue-deep: #314A75;
+    --bead-blue-stroke: #7A9ED4;
+
+    --bead-lavender-light: #C8B5EE;
+    --bead-lavender-mid: #7A5FB0;
+    --bead-lavender-deep: #4A3675;
+    --bead-lavender-stroke: #9B80D1;
+
+    --bead-mint-light: #9FD5C1;
+    --bead-mint-mid: #478A72;
+    --bead-mint-deep: #285746;
+    --bead-mint-stroke: #6AA891;
+
+    --bead-peach-light: #E8B29D;
+    --bead-peach-mid: #B06A50;
+    --bead-peach-deep: #733E2B;
+    --bead-peach-stroke: #CF8A70;
+
+    --tasbih-cord-circle: #4E4246;
+    --tasbih-cord-arc: #594A4E;
+    --tasbih-cord-tassel: #594A4E;
+    --tasbih-cord-progress: #D9859F;
+    --tasbih-active-stroke: #F9E6ED;
+    --tasbih-active-ring: #DC8AA4;
+    --tasbih-sparkle: #E497AF;
+    --tasbih-ripple: #DC85A0;
+    --tasbih-glow: #D97897;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #FFFFFF;
+    color: #1C191A;
+    overflow-x: hidden;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  html.dark body {
+    background-color: #141213;
+    color: #F4EFF0;
+  }
+}
+
+.font-arabic {
+  font-family: var(--font-arabic);
+  direction: rtl;
+  line-height: 2.05;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Refined dusty-mauve primary CTA matching serene editorial aesthetic */
+.btn-pastel-rose {
+  background: linear-gradient(180deg, #946670 0%, #835660 100%);
+  box-shadow: 0 6px 16px -6px rgba(131, 86, 96, 0.42);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.btn-pastel-rose:hover {
+  background: linear-gradient(180deg, #8B5D67 0%, #784C56 100%);
+  box-shadow: 0 8px 20px -6px rgba(120, 76, 86, 0.5);
+}
+
+.btn-pastel-rose:active {
+  transform: scale(0.98);
+}
+
+/* Tactile blush tap counter button for Digital Tasbih */
+.btn-tap-pill {
+  background: linear-gradient(180deg, #FEEAF0 0%, #FAD6E1 100%);
+  border: 1px solid #F3BCCC;
+  box-shadow: 0 6px 16px -6px rgba(212, 112, 146, 0.35);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease, box-shadow 120ms ease;
+}
+
+.btn-tap-pill:hover {
+  background: linear-gradient(180deg, #FDE1EA 0%, #F7C7D6 100%);
+}
+
+.btn-tap-pill:active {
+  transform: scale(0.96);
+  box-shadow: 0 2px 8px -2px rgba(212, 112, 146, 0.35);
+}
+
+html.dark .btn-tap-pill {
+  background: linear-gradient(180deg, #4C2838 0%, #3A1D2B 100%);
+  border: 1px solid #754259;
+  box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.55);
+}
+
+html.dark .btn-tap-pill:hover {
+  background: linear-gradient(180deg, #593042 0%, #452333 100%);
+}
+
+html.dark .btn-tap-pill:active {
+  transform: scale(0.96);
+  box-shadow: 0 3px 10px -2px rgba(0, 0, 0, 0.55);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(140, 128, 132, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(140, 128, 132, 0.38);
+}
