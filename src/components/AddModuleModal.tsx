@@ -2,18 +2,29 @@ import React, { useState } from 'react';
 import { ArrowRight, Bookmark, Clock, Heart, Sparkles, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { AthkarModule, PrayerSlot, PrayerTimeInfo } from '../types/app';
-import { BLESSED_DUA_TIMES, HOURS_24, THEME_STYLES, formatHourLabel } from '../data/adhkarData';
+import {
+  BLESSED_DUA_TIMES,
+  HOURS_24,
+  THEME_STYLES,
+  formatHourLabel,
+  isMorningAndEveningAthkar,
+} from '../data/adhkarData';
 import { ModuleIllustration } from './PastelIcons';
 
 interface AddModuleModalProps {
   modules: AthkarModule[];
   prayerTimes: PrayerTimeInfo[];
+  scheduledItems?: Array<{ moduleId: string; prayerSlot: PrayerSlot }>;
   initialTab?: 'library' | 'dua';
   initialSlot?: PrayerSlot;
   libraryOnly?: boolean;
   scheduleMode: 'salah' | '24h';
   onClose: () => void;
   onScheduleAthkar: (module: AthkarModule, slot: PrayerSlot, hourSlot: number) => void;
+  onScheduleAthkarSlots?: (
+    module: AthkarModule,
+    slots: Array<{ slot: PrayerSlot; hourSlot: number }>
+  ) => void;
   onCreateCustomDua: (
     dua: AthkarModule,
     slot: PrayerSlot,
@@ -25,9 +36,11 @@ interface AddModuleModalProps {
 
 interface PendingRecommendation {
   kind: 'athkar' | 'dua';
+  title?: string;
   module: AthkarModule;
   chosenSlot: PrayerSlot;
   recommendedSlot: PrayerSlot;
+  recommendedSlots?: PrayerSlot[];
   hourSlot: number;
   message: string;
   favorite?: boolean;
@@ -36,12 +49,14 @@ interface PendingRecommendation {
 export function AddModuleModal({
   modules,
   prayerTimes,
+  scheduledItems = [],
   initialTab = 'library',
   initialSlot = 'fajr',
   libraryOnly = false,
   scheduleMode,
   onClose,
   onScheduleAthkar,
+  onScheduleAthkarSlots,
   onCreateCustomDua,
 }: AddModuleModalProps) {
   const [tab, setTab] = useState<'library' | 'dua'>(libraryOnly ? 'dua' : initialTab);
@@ -65,7 +80,31 @@ export function AddModuleModal({
   };
 
   const handlePickAthkar = (mod: AthkarModule) => {
-    // Check if this dhikr has a strong morning/evening recommendation that doesn't match the chosen slot
+    // If the hadith recommends reciting in both the morning and evening, suggest adding for both Fajr & Maghrib
+    if (isMorningAndEveningAthkar(mod)) {
+      const alreadyAtFajr = scheduledItems.some(
+        (item) => item.moduleId === mod.id && item.prayerSlot === 'fajr'
+      );
+      const alreadyAtMaghrib = scheduledItems.some(
+        (item) => item.moduleId === mod.id && item.prayerSlot === 'maghrib'
+      );
+
+      if (!alreadyAtFajr || !alreadyAtMaghrib) {
+        setRecommendation({
+          kind: 'athkar',
+          title: 'Morning & Evening Sunnah',
+          module: mod,
+          chosenSlot: selectedSlot,
+          recommendedSlot: 'fajr',
+          recommendedSlots: ['fajr', 'maghrib'],
+          hourSlot: selectedHour,
+          message: `The hadith recommends reciting ${mod.title} in both the morning and evening. Would you like to add it for both Fajr & Maghrib?`,
+        });
+        return;
+      }
+    }
+
+    // Check if this dhikr has a strong time recommendation that doesn't match the chosen slot
     if (mod.recommendedTimeNote && !mod.recommendedSlots.includes(selectedSlot)) {
       const bestSlot = mod.recommendedSlots[0] || 'fajr';
       setRecommendation({
@@ -159,6 +198,29 @@ export function AddModuleModal({
 
   const confirmRecommendation = (useRecommended: boolean) => {
     if (!recommendation) return;
+
+    if (
+      useRecommended &&
+      recommendation.kind === 'athkar' &&
+      recommendation.recommendedSlots &&
+      recommendation.recommendedSlots.length > 1
+    ) {
+      const slotEntries = recommendation.recommendedSlots.map((slot) => ({
+        slot,
+        hourSlot: prayerTimes.find((p) => p.id === slot)?.defaultHour ?? recommendation.hourSlot,
+      }));
+      if (onScheduleAthkarSlots) {
+        onScheduleAthkarSlots(recommendation.module, slotEntries);
+      } else {
+        for (const entry of slotEntries) {
+          onScheduleAthkar(recommendation.module, entry.slot, entry.hourSlot);
+        }
+      }
+      setRecommendation(null);
+      onClose();
+      return;
+    }
+
     const finalSlot = useRecommended ? recommendation.recommendedSlot : recommendation.chosenSlot;
     const finalHour = useRecommended
       ? prayerTimes.find((p) => p.id === finalSlot)?.defaultHour ?? recommendation.hourSlot
@@ -179,8 +241,42 @@ export function AddModuleModal({
     onClose();
   };
 
+  const savedPersonalDuas = modules.filter((m) => m.isCustomDua);
   const standardAthkar = modules.filter((m) => !m.isCustomDua);
   const slotLabel = (slot: PrayerSlot) => prayerTimes.find((p) => p.id === slot)?.label ?? slot;
+
+  const renderLibraryTile = (mod: AthkarModule) => {
+    const style = THEME_STYLES[mod.theme];
+    return (
+      <button
+        key={mod.id}
+        type="button"
+        onClick={() => handlePickAthkar(mod)}
+        className={`group text-left rounded-3xl p-3.5 border ${style.card} ${style.border} hover:scale-[1.01] active:scale-[0.98] transition-transform flex flex-col justify-between min-h-[138px] cursor-pointer`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/85 dark:bg-black/30 text-[#1C191A] dark:text-[#F4EFF0]">
+            <Bookmark className="h-4 w-4" />
+          </span>
+          <ModuleIllustration type={mod.illustration} size={40} />
+        </div>
+
+        <div className="mt-2.5 flex items-end justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-[#1C191A] dark:text-[#F6F1F2] leading-snug line-clamp-2">
+              {mod.title}
+            </p>
+            <p className="text-[11px] text-[#524C4E] dark:text-[#D4CCD0] truncate mt-0.5">
+              {mod.shortSubtitle}
+            </p>
+          </div>
+          <span className="shrink-0 flex h-8 w-8 items-center justify-center rounded-full bg-[#1C191A] dark:bg-[#F4EFF0] text-white dark:text-[#141213] group-hover:bg-[#8B5D66] dark:group-hover:bg-[#D4A0AB] transition-colors">
+            <ArrowRight className="h-4 w-4" />
+          </span>
+        </div>
+      </button>
+    );
+  };
 
   return (
     <div
@@ -290,47 +386,36 @@ export function AddModuleModal({
           )}
 
           {tab === 'library' ? (
-            <div className="space-y-3">
+            <div className="space-y-4">
               <div>
-                <h3 className="text-base font-bold text-[#1C191A] dark:text-[#F4EFF0]">Quick Add Athkar</h3>
+                <h3 className="text-base font-bold text-[#1C191A] dark:text-[#F4EFF0]">
+                  Quick Add from Library
+                </h3>
                 <p className="text-xs text-[#6E686A] dark:text-[#A49C9F]">
-                  Tap any module to add it to your {slotLabel(selectedSlot)} window
+                  Tap any saved dua or athkar to add it to your {slotLabel(selectedSlot)} window
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                {standardAthkar.map((mod) => {
-                  const style = THEME_STYLES[mod.theme];
-                  return (
-                    <button
-                      key={mod.id}
-                      type="button"
-                      onClick={() => handlePickAthkar(mod)}
-                      className={`group text-left rounded-3xl p-3.5 border ${style.card} ${style.border} hover:scale-[1.01] active:scale-[0.98] transition-transform flex flex-col justify-between min-h-[138px] cursor-pointer`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/85 dark:bg-black/30 text-[#1C191A] dark:text-[#F4EFF0]">
-                          <Bookmark className="h-4 w-4" />
-                        </span>
-                        <ModuleIllustration type={mod.illustration} size={40} />
-                      </div>
+              {savedPersonalDuas.length > 0 && (
+                <div className="space-y-2.5">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#8B5D66] dark:text-[#D4A0AB]">
+                    Your Saved Duas
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    {savedPersonalDuas.map(renderLibraryTile)}
+                  </div>
+                </div>
+              )}
 
-                      <div className="mt-2.5 flex items-end justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#1C191A] dark:text-[#F6F1F2] leading-snug line-clamp-2">
-                            {mod.title}
-                          </p>
-                          <p className="text-[11px] text-[#524C4E] dark:text-[#D4CCD0] truncate mt-0.5">
-                            {mod.shortSubtitle}
-                          </p>
-                        </div>
-                        <span className="shrink-0 flex h-8 w-8 items-center justify-center rounded-full bg-[#1C191A] dark:bg-[#F4EFF0] text-white dark:text-[#141213] group-hover:bg-[#8B5D66] dark:group-hover:bg-[#D4A0AB] transition-colors">
-                          <ArrowRight className="h-4 w-4" />
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
+              <div className="space-y-2.5">
+                {savedPersonalDuas.length > 0 && (
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#736D6F] dark:text-[#9D9598]">
+                    Athkar Library
+                  </p>
+                )}
+                <div className="grid grid-cols-2 gap-3">
+                  {standardAthkar.map(renderLibraryTile)}
+                </div>
               </div>
             </div>
           ) : (
@@ -422,7 +507,7 @@ export function AddModuleModal({
                 </div>
                 <div className="space-y-1">
                   <h4 className="text-base font-extrabold text-[#1C191A] dark:text-[#F4EFF0]">
-                    Recommended Time Tip
+                    {recommendation.title ?? 'Recommended Time Tip'}
                   </h4>
                   <p className="text-sm text-[#6E686A] dark:text-[#B4ACB0] leading-relaxed">
                     {recommendation.message}
@@ -436,14 +521,18 @@ export function AddModuleModal({
                   onClick={() => confirmRecommendation(true)}
                   className="btn-pastel-rose w-full min-h-[46px] rounded-full text-white font-bold text-sm cursor-pointer"
                 >
-                  Schedule around {slotLabel(recommendation.recommendedSlot)}
+                  {recommendation.recommendedSlots && recommendation.recommendedSlots.length > 1
+                    ? `Add for both ${recommendation.recommendedSlots.map(slotLabel).join(' & ')}`
+                    : `Schedule around ${slotLabel(recommendation.recommendedSlot)}`}
                 </button>
                 <button
                   type="button"
                   onClick={() => confirmRecommendation(false)}
                   className="w-full min-h-[44px] rounded-full bg-[#F3F0EE] dark:bg-[#2C2729] text-sm font-semibold text-[#1C191A] dark:text-[#F4EFF0] hover:bg-[#EAE5E3] dark:hover:bg-[#383235] transition-colors cursor-pointer"
                 >
-                  Keep around {slotLabel(recommendation.chosenSlot)}
+                  {recommendation.recommendedSlots && recommendation.recommendedSlots.length > 1
+                    ? `Only around ${slotLabel(recommendation.chosenSlot)}`
+                    : `Keep around ${slotLabel(recommendation.chosenSlot)}`}
                 </button>
               </div>
             </motion.div>

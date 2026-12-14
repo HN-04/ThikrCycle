@@ -89,16 +89,49 @@ interface StoredPushSubscription {
 const MAX_PUSH_SUBSCRIPTIONS = 500;
 const pushSubscriptions = new Map<string, StoredPushSubscription>();
 
+const DEFAULT_VAPID_SUBJECT = 'mailto:reminders@thikrcycle.app';
+
+function normalizeVapidSubject(raw: string | undefined): string {
+  const trimmed = raw?.trim() || '';
+  if (!trimmed) return DEFAULT_VAPID_SUBJECT;
+  const candidate =
+    !trimmed.includes('://') && !trimmed.startsWith('mailto:') && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)
+      ? `mailto:${trimmed}`
+      : trimmed;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'mailto:' && parsed.pathname.includes('@')) {
+      return candidate;
+    }
+    if (parsed.protocol === 'https:' && parsed.hostname) {
+      return candidate;
+    }
+  } catch {
+    // Fall back to default subject
+  }
+  return DEFAULT_VAPID_SUBJECT;
+}
+
 const configuredPublicKey = process.env.VAPID_PUBLIC_KEY?.trim() || '';
 const configuredPrivateKey = process.env.VAPID_PRIVATE_KEY?.trim() || '';
-const vapidSubject = process.env.VAPID_SUBJECT?.trim() || 'mailto:reminders@thikrcycle.app';
+const vapidSubject = normalizeVapidSubject(process.env.VAPID_SUBJECT);
 
-const activeVapidKeys =
+let activeVapidKeys =
   configuredPublicKey && configuredPrivateKey
     ? { publicKey: configuredPublicKey, privateKey: configuredPrivateKey }
     : webpush.generateVAPIDKeys();
 
-webpush.setVapidDetails(vapidSubject, activeVapidKeys.publicKey, activeVapidKeys.privateKey);
+try {
+  webpush.setVapidDetails(vapidSubject, activeVapidKeys.publicKey, activeVapidKeys.privateKey);
+} catch (err) {
+  console.warn('Invalid VAPID env config detected; falling back to generated VAPID keys.', err);
+  activeVapidKeys = webpush.generateVAPIDKeys();
+  webpush.setVapidDetails(
+    DEFAULT_VAPID_SUBJECT,
+    activeVapidKeys.publicKey,
+    activeVapidKeys.privateKey
+  );
+}
 
 const ALLOWED_PUSH_HOST_EXACT = new Set([
   'fcm.googleapis.com',
@@ -262,6 +295,20 @@ async function runPushSchedulerTick() {
       });
     }
   }
+}
+
+function normalizeChallengeCode(raw: unknown): string {
+  const str = String(raw ?? '').trim();
+  if (!str) return '';
+  // Extract ?challenge=CODE if a full invite URL was pasted
+  const urlMatch = str.match(/[?&]challenge=([^&\s]+)/i);
+  const candidate = (urlMatch ? decodeURIComponent(urlMatch[1]) : str).trim().toUpperCase();
+  // Accept "340", "TS340", "TS 340", or "TS-340"
+  const digitsOnly = candidate.match(/^(\d{3,5})$/);
+  if (digitsOnly) return `TS-${digitsOnly[1]}`;
+  const tsMatch = candidate.match(/^TS[\s-_]*(\d{3,5})$/);
+  if (tsMatch) return `TS-${tsMatch[1]}`;
+  return candidate;
 }
 
 function generateCode(): string {
@@ -477,7 +524,7 @@ async function startServer() {
 
   // Get room state by code
   app.get('/api/challenges/:code', (req, res) => {
-    const code = String(req.params.code).trim().toUpperCase();
+    const code = normalizeChallengeCode(req.params.code);
     const room = rooms.get(code);
     if (!room) {
       res.status(404).json({ error: 'Challenge code not found' });
@@ -489,7 +536,7 @@ async function startServer() {
 
   // Join an existing room (REST + broadcasts to live WebSocket room)
   app.post('/api/challenges/:code/join', (req, res) => {
-    const code = String(req.params.code).trim().toUpperCase();
+    const code = normalizeChallengeCode(req.params.code);
     const room = rooms.get(code);
     if (!room) {
       res
@@ -526,7 +573,7 @@ async function startServer() {
 
   // Start synced timer for the challenge
   app.post('/api/challenges/:code/start', (req, res) => {
-    const code = String(req.params.code).trim().toUpperCase();
+    const code = normalizeChallengeCode(req.params.code);
     const room = rooms.get(code);
     if (!room) {
       res.status(404).json({ error: 'Challenge not found' });
@@ -562,7 +609,7 @@ async function startServer() {
 
   // Update individual dhikr count (REST fallback + broadcasts delta)
   app.post('/api/challenges/:code/count', (req, res) => {
-    const code = String(req.params.code).trim().toUpperCase();
+    const code = normalizeChallengeCode(req.params.code);
     const room = rooms.get(code);
     if (!room) {
       res.status(404).json({ error: 'Challenge not found' });
@@ -593,7 +640,7 @@ async function startServer() {
 
   // Complete challenge early (to view scoreboard)
   app.post('/api/challenges/:code/complete', (req, res) => {
-    const code = String(req.params.code).trim().toUpperCase();
+    const code = normalizeChallengeCode(req.params.code);
     const room = rooms.get(code);
     if (!room) {
       res.status(404).json({ error: 'Challenge not found' });
@@ -846,7 +893,7 @@ async function startServer() {
           return;
         }
 
-        const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
+        const code = normalizeChallengeCode(msg.code);
         if (!code) return;
         const room = rooms.get(code);
         if (!room) {

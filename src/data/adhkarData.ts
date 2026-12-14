@@ -17,6 +17,14 @@ export function formatHourLabel(hour: number): string {
   return `${hour - 12}:00 PM`;
 }
 
+export function isMorningAndEveningAthkar(mod: AthkarModule): boolean {
+  return (
+    !mod.isCustomDua &&
+    mod.recommendedSlots.includes('fajr') &&
+    mod.recommendedSlots.includes('maghrib')
+  );
+}
+
 export const INITIAL_ATHKAR: AthkarModule[] = [
   {
     id: 'treasure-of-paradise',

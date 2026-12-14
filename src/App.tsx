@@ -26,7 +26,12 @@ import {
   ScheduledItem,
   TabId,
 } from './types/app';
-import { INITIAL_ATHKAR, INITIAL_SCHEDULE, PRAYER_TIMES } from './data/adhkarData';
+import {
+  INITIAL_ATHKAR,
+  INITIAL_SCHEDULE,
+  PRAYER_TIMES,
+  isMorningAndEveningAthkar,
+} from './data/adhkarData';
 import {
   AvatarIllustration,
   AvatarVariant,
@@ -43,7 +48,11 @@ import { AddModuleModal } from './components/AddModuleModal';
 import { RemindersSheet } from './components/RemindersSheet';
 import { PrayerTimesModal } from './components/PrayerTimesModal';
 import { CycleQuickGuideModal } from './components/CycleQuickGuideModal';
-import { OnboardingFlow, OnboardingResult } from './components/OnboardingFlow';
+import {
+  OnboardingFlow,
+  OnboardingResult,
+  STARTER_ATHKAR_SLOTS,
+} from './components/OnboardingFlow';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import {
   buildReminderSlots,
@@ -258,6 +267,7 @@ export default function App() {
   const [showReminders, setShowReminders] = useState(false);
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [showAvatarModal, setShowAvatarModal] = useState(false);
+  const [pendingQuickScheduleMod, setPendingQuickScheduleMod] = useState<AthkarModule | null>(null);
 
   // Toast feedback
   const [toast, setToast] = useState<string | null>(null);
@@ -407,11 +417,13 @@ export default function App() {
       now.getDate()
     ).padStart(2, '0')}`;
 
-    const starterSchedule: ScheduledItem[] = result.selectedModuleIds
-      .map((moduleId, idx) => {
-        const mod = INITIAL_ATHKAR.find((m) => m.id === moduleId);
-        if (!mod) return null;
-        const slot: PrayerSlot = mod.recommendedSlots[0] ?? 'fajr';
+    const starterSchedule: ScheduledItem[] = result.selectedModuleIds.flatMap((moduleId, idx) => {
+      const mod = INITIAL_ATHKAR.find((m) => m.id === moduleId);
+      if (!mod) return [];
+      const slots: PrayerSlot[] = STARTER_ATHKAR_SLOTS[moduleId] ?? [
+        mod.recommendedSlots[0] ?? 'fajr',
+      ];
+      return slots.map((slot, slotIdx) => {
         const t24 = result.prayerConfig.times24[slot];
         const parsedHour = t24 ? Number(t24.split(':')[0]) : NaN;
         const fallbackHour = PRAYER_TIMES.find((p) => p.id === slot)?.defaultHour ?? 5;
@@ -419,15 +431,15 @@ export default function App() {
           ? Math.max(5, Math.min(22, parsedHour))
           : fallbackHour;
         return {
-          instanceId: `sched-init-${idx}-${Date.now()}`,
+          instanceId: `sched-init-${idx}-${slotIdx}-${Date.now()}`,
           moduleId: mod.id,
           prayerSlot: slot,
           hourSlot,
           completedToday: false,
           completedCount: 0,
         };
-      })
-      .filter(Boolean) as ScheduledItem[];
+      });
+    });
 
     setUserName(result.userName);
     setUserAvatar(result.avatar);
@@ -495,6 +507,35 @@ export default function App() {
     setSchedule((prev) => [...prev, newItem]);
     const slotLabel = PRAYER_TIMES.find((p) => p.id === slot)?.label ?? slot;
     showToast(`Added ${mod.title} around ${slotLabel}`);
+  };
+
+  const handleScheduleAthkarSlots = (
+    mod: AthkarModule,
+    slots: Array<{ slot: PrayerSlot; hourSlot: number }>
+  ) => {
+    const newEntries = slots.filter(
+      (entry) =>
+        !schedule.some((item) => item.moduleId === mod.id && item.prayerSlot === entry.slot)
+    );
+    const entriesToAdd = newEntries.length > 0 ? newEntries : slots;
+    const nowTs = Date.now();
+
+    setSchedule((prev) => [
+      ...prev,
+      ...entriesToAdd.map((entry) => ({
+        instanceId: `sched-${nowTs}-${entry.slot}-${Math.random().toString(36).slice(2, 6)}`,
+        moduleId: mod.id,
+        prayerSlot: entry.slot,
+        hourSlot: entry.hourSlot,
+        completedToday: false,
+        completedCount: 0,
+      })),
+    ]);
+
+    const labelText = entriesToAdd
+      .map((entry) => PRAYER_TIMES.find((p) => p.id === entry.slot)?.label ?? entry.slot)
+      .join(' & ');
+    showToast(`Added ${mod.title} around ${labelText}`);
   };
 
   const handleCreateCustomDua = (
@@ -961,9 +1002,21 @@ export default function App() {
                 onToggleFavorite={handleToggleFavorite}
                 onOpenModule={(mod) => setActiveFlow({ module: mod })}
                 onQuickSchedule={(mod) => {
+                  if (isMorningAndEveningAthkar(mod)) {
+                    const hasFajr = schedule.some(
+                      (item) => item.moduleId === mod.id && item.prayerSlot === 'fajr'
+                    );
+                    const hasMaghrib = schedule.some(
+                      (item) => item.moduleId === mod.id && item.prayerSlot === 'maghrib'
+                    );
+                    if (!hasFajr || !hasMaghrib) {
+                      setPendingQuickScheduleMod(mod);
+                      return;
+                    }
+                  }
                   const defaultSlot = mod.recommendedSlots[0] ?? 'fajr';
                   const defaultHour =
-                    PRAYER_TIMES.find((p) => p.id === defaultSlot)?.defaultHour ?? 5;
+                    prayerTimes.find((p) => p.id === defaultSlot)?.defaultHour ?? 5;
                   handleScheduleAthkar(mod, defaultSlot, defaultHour);
                 }}
                 onOpenCreateLibraryDua={() =>
@@ -1030,14 +1083,80 @@ export default function App() {
           <AddModuleModal
             modules={allModules}
             prayerTimes={prayerTimes}
+            scheduledItems={schedule}
             initialTab={addModalState.tab}
             initialSlot={addModalState.slot}
             libraryOnly={Boolean(addModalState.libraryOnly)}
             scheduleMode={scheduleMode}
             onClose={() => setAddModalState((prev) => ({ ...prev, open: false, libraryOnly: false }))}
             onScheduleAthkar={handleScheduleAthkar}
+            onScheduleAthkarSlots={handleScheduleAthkarSlots}
             onCreateCustomDua={handleCreateCustomDua}
           />
+        )}
+      </AnimatePresence>
+
+      {/* Morning & Evening Quick-Schedule Confirmation from Library */}
+      <AnimatePresence>
+        {pendingQuickScheduleMod && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C191A]/40 dark:bg-black/65 backdrop-blur-sm p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPendingQuickScheduleMod(null);
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.94 }}
+              className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#211E20] border border-transparent dark:border-[#342E30] p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#F7F3EA] dark:bg-[#2D2722] text-[#B88B3B] dark:text-[#DEB05A]">
+                  <Sparkles className="h-5 w-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-base font-extrabold text-[#1C191A] dark:text-[#F4EFF0]">
+                    Morning &amp; Evening Sunnah
+                  </h4>
+                  <p className="text-sm text-[#6E686A] dark:text-[#B4ACB0] leading-relaxed">
+                    The hadith recommends reciting {pendingQuickScheduleMod.title} in both the
+                    morning and evening. Would you like to add it for both Fajr &amp; Maghrib?
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fajrHour = prayerTimes.find((p) => p.id === 'fajr')?.defaultHour ?? 5;
+                    const maghribHour =
+                      prayerTimes.find((p) => p.id === 'maghrib')?.defaultHour ?? 17;
+                    handleScheduleAthkarSlots(pendingQuickScheduleMod, [
+                      { slot: 'fajr', hourSlot: fajrHour },
+                      { slot: 'maghrib', hourSlot: maghribHour },
+                    ]);
+                    setPendingQuickScheduleMod(null);
+                  }}
+                  className="btn-pastel-rose w-full min-h-[46px] rounded-full text-white font-bold text-sm cursor-pointer"
+                >
+                  Add for both Fajr &amp; Maghrib
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fajrHour = prayerTimes.find((p) => p.id === 'fajr')?.defaultHour ?? 5;
+                    handleScheduleAthkar(pendingQuickScheduleMod, 'fajr', fajrHour);
+                    setPendingQuickScheduleMod(null);
+                  }}
+                  className="w-full min-h-[44px] rounded-full bg-[#F3F0EE] dark:bg-[#2C2729] text-sm font-semibold text-[#1C191A] dark:text-[#F4EFF0] hover:bg-[#EAE5E3] dark:hover:bg-[#383235] transition-colors cursor-pointer"
+                >
+                  Only around Fajr
+                </button>
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
 

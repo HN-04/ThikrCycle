@@ -46,6 +46,43 @@ function formatTimer(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
+function normalizeChallengeCode(raw: string): string {
+  const str = raw.trim();
+  if (!str) return '';
+  const urlMatch = str.match(/[?&]challenge=([^&\s]+)/i);
+  const candidate = (urlMatch ? decodeURIComponent(urlMatch[1]) : str).trim().toUpperCase();
+  const digitsOnly = candidate.match(/^(\d{3,5})$/);
+  if (digitsOnly) return `TS-${digitsOnly[1]}`;
+  const tsMatch = candidate.match(/^TS[\s-_]*(\d{3,5})$/);
+  if (tsMatch) return `TS-${tsMatch[1]}`;
+  return candidate;
+}
+
+async function copyTextReliable(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to textarea copy fallback
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function TasbihView({
   userName,
   userAvatar,
@@ -98,6 +135,16 @@ export function TasbihView({
   const serverClockOffsetRef = useRef<number>(0);
   const myChallengeCountRef = useRef<number>(0);
   myChallengeCountRef.current = myChallengeCount;
+  const profileRef = useRef({
+    name: displayNameInput.trim() || userName || 'Friend',
+    avatar: userAvatar,
+    skinTone: userSkinTone,
+  });
+  profileRef.current = {
+    name: displayNameInput.trim() || userName || 'Friend',
+    avatar: userAvatar,
+    skinTone: userSkinTone,
+  };
 
   useEffect(() => {
     setDisplayNameInput(userName);
@@ -106,7 +153,7 @@ export function TasbihView({
   // Pre-fill deep-linked ?challenge=CODE when opened via shared invite link
   useEffect(() => {
     if (initialChallengeCode) {
-      setJoinCodeInput(initialChallengeCode.trim().toUpperCase());
+      setJoinCodeInput(normalizeChallengeCode(initialChallengeCode));
       setMode('challenge-setup');
       onClearInitialChallengeCode?.();
     }
@@ -174,14 +221,15 @@ export function TasbihView({
 
       ws.onopen = () => {
         attempt = 0;
+        const profile = profileRef.current;
         ws.send(
           JSON.stringify({
             type: 'room:join',
             code: activeRoomCode,
             participantId,
-            name: displayNameInput.trim() || userName,
-            avatar: userAvatar,
-            skinTone: userSkinTone,
+            name: profile.name,
+            avatar: profile.avatar,
+            skinTone: profile.skinTone,
           })
         );
 
@@ -281,8 +329,23 @@ export function TasbihView({
       }
     }, 25000);
 
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      void fetch(`/api/challenges/${encodeURIComponent(activeRoomCode)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { room?: ChallengeRoom; serverTime?: number } | null) => {
+          if (data?.room) applyAuthoritativeRoom(data.room, data.serverTime);
+        })
+        .catch(() => {});
+      if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
+        connect();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
       closedIntentionally = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
       window.clearInterval(heartbeat);
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
@@ -292,27 +355,58 @@ export function TasbihView({
         wsRef.current = null;
       }
     };
-  }, [
-    activeRoomCode,
-    participantId,
-    displayNameInput,
-    userName,
-    userAvatar,
-    userSkinTone,
-    applyAuthoritativeRoom,
-    onNotify,
-  ]);
+  }, [activeRoomCode, participantId, applyAuthoritativeRoom, onNotify]);
 
-  // Smooth local countdown synced to authoritative server endsAt
+  // Auto-restore an in-progress Tasbih Challenge room if user temporarily switched tabs
+  useEffect(() => {
+    if (initialChallengeCode || mode !== 'solo' || room) return;
+    const savedCode = sessionStorage.getItem('thikrcycle_active_challenge_code');
+    if (!savedCode) return;
+
+    let cancelled = false;
+    void fetch(`/api/challenges/${encodeURIComponent(savedCode)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { room?: ChallengeRoom; serverTime?: number } | null) => {
+        if (cancelled) return;
+        if (data?.room && data.room.participants.some((p) => p.id === participantId)) {
+          applyAuthoritativeRoom(data.room, data.serverTime);
+          setMode('challenge-active');
+        } else {
+          sessionStorage.removeItem('thikrcycle_active_challenge_code');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [initialChallengeCode, mode, room, participantId, applyAuthoritativeRoom]);
+
+  // Smooth local countdown synced to authoritative server endsAt + completion reconciliation
   useEffect(() => {
     if (mode !== 'challenge-active' || room?.status !== 'active' || !room.endsAt) return;
+    let reconciled = false;
+    const roomCode = room.code;
+    const endsAt = room.endsAt;
+
     const id = window.setInterval(() => {
       const nowServer = Date.now() + serverClockOffsetRef.current;
-      const rem = Math.max(0, Math.ceil((room.endsAt! - nowServer) / 1000));
+      const rem = Math.max(0, Math.ceil((endsAt - nowServer) / 1000));
       setChallengeRemaining(rem);
+
+      if (rem === 0 && !reconciled) {
+        reconciled = true;
+        window.setTimeout(() => {
+          void fetch(`/api/challenges/${encodeURIComponent(roomCode)}`)
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: { room?: ChallengeRoom; serverTime?: number } | null) => {
+              if (data?.room) applyAuthoritativeRoom(data.room, data.serverTime);
+            })
+            .catch(() => {});
+        }, 600);
+      }
     }, 250);
     return () => window.clearInterval(id);
-  }, [mode, room?.status, room?.endsAt]);
+  }, [mode, room?.status, room?.endsAt, room?.code, applyAuthoritativeRoom]);
 
   const handleSoloTap = () => {
     onChangeSoloCount(soloCount + 1);
@@ -354,6 +448,7 @@ export function TasbihView({
         throw new Error(data.error || 'Could not create challenge');
       }
       setMyChallengeCount(0);
+      sessionStorage.setItem('thikrcycle_active_challenge_code', data.room.code);
       applyAuthoritativeRoom(data.room, data.serverTime);
       setMode('challenge-active');
     } catch (err) {
@@ -365,8 +460,9 @@ export function TasbihView({
 
   const joinChallengeRoom = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = joinCodeInput.trim().toUpperCase();
+    const cleaned = normalizeChallengeCode(joinCodeInput);
     if (!cleaned) return;
+    setJoinCodeInput(cleaned);
     const cleanName = displayNameInput.trim() || userName || 'Friend';
     if (cleanName !== userName) onUpdateUserName?.(cleanName);
 
@@ -393,6 +489,7 @@ export function TasbihView({
       }
       const me = data.room.participants.find((p) => p.id === participantId);
       setMyChallengeCount(me?.count ?? 0);
+      sessionStorage.setItem('thikrcycle_active_challenge_code', data.room.code);
       applyAuthoritativeRoom(data.room, data.serverTime);
       setMode('challenge-active');
       onNotify(`Joined Tasbih Challenge ${data.room.code}!`);
@@ -518,6 +615,7 @@ export function TasbihView({
   };
 
   const leaveChallengeRoom = () => {
+    sessionStorage.removeItem('thikrcycle_active_challenge_code');
     if (room && wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(
         JSON.stringify({
@@ -537,23 +635,27 @@ export function TasbihView({
     return url.toString();
   };
 
-  const copyInviteLink = () => {
+  const copyInviteLink = async () => {
     if (!room) return;
     const shareUrl = getShareUrl(room.code);
     const text = `Join my Tasbih Challenge on ThikrCycle! Open ${shareUrl} or enter code ${room.code} to recite dhikr together (${Math.round(
       room.durationSec / 60
     )} min).`;
-    navigator.clipboard?.writeText(text).catch(() => {});
+    const ok = await copyTextReliable(text);
     setCopiedType('link');
-    onNotify('Invite link copied — send it to as many friends as you like!');
+    onNotify(
+      ok
+        ? 'Invite link copied — send it to as many friends as you like!'
+        : `Share code ${room.code} with your friends to join!`
+    );
     window.setTimeout(() => setCopiedType(null), 2200);
   };
 
-  const copyCodeOnly = () => {
+  const copyCodeOnly = async () => {
     if (!room) return;
-    navigator.clipboard?.writeText(room.code).catch(() => {});
+    const ok = await copyTextReliable(room.code);
     setCopiedType('code');
-    onNotify(`Room code ${room.code} copied!`);
+    onNotify(ok ? `Room code ${room.code} copied!` : `Room code: ${room.code}`);
     window.setTimeout(() => setCopiedType(null), 2000);
   };
 

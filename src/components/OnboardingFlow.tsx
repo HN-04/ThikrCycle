@@ -51,15 +51,34 @@ const AVATARS: Array<{ id: AvatarVariant; label: string }> = [
   { id: 'noor', label: 'Peach' },
 ];
 
+export const STARTER_ATHKAR_SLOTS: Record<string, PrayerSlot[]> = {
+  'sayyid-al-istighfar': ['fajr', 'maghrib'],
+  'palm-trees-paradise': ['dhuhr'],
+  'treasure-of-paradise': ['asr'],
+  'ayatul-kursi': ['isha'],
+  'four-words-heavy-weight': ['fajr'],
+  'five-comprehensive-words': ['asr'],
+  'morning-athkar-sea-foam': ['fajr', 'maghrib'],
+  'protection-four-evils': ['isha'],
+};
+
+const SLOT_LABELS: Record<PrayerSlot, string> = {
+  fajr: 'Fajr',
+  dhuhr: 'Dhuhr',
+  asr: 'Asr',
+  maghrib: 'Maghrib',
+  isha: 'Isha',
+};
+
 const STARTER_IDS = [
-  'morning-athkar-sea-foam',
-  'treasure-of-paradise',
   'sayyid-al-istighfar',
+  'palm-trees-paradise',
+  'treasure-of-paradise',
   'ayatul-kursi',
   'four-words-heavy-weight',
-  'protection-anxiety-debt',
+  'five-comprehensive-words',
+  'morning-athkar-sea-foam',
   'protection-four-evils',
-  'palm-trees-paradise',
 ];
 
 function format24To12Short(hhmm: string): string {
@@ -96,10 +115,10 @@ export function OnboardingFlow({
   const [locError, setLocError] = useState<string | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([
-    'morning-athkar-sea-foam',
-    'treasure-of-paradise',
     'sayyid-al-istighfar',
-    'four-words-heavy-weight',
+    'palm-trees-paradise',
+    'treasure-of-paradise',
+    'ayatul-kursi',
   ]);
 
   const [isOnPeriod, setIsOnPeriod] = useState(false);
@@ -575,7 +594,9 @@ export function OnboardingFlow({
                           </p>
                           <p className="text-[11px] text-[#524C4E] dark:text-[#D4CCD0] mt-0.5 truncate">
                             {mod.targetCount > 1 ? `${mod.targetCount}×` : '1×'} ·{' '}
-                            {mod.recommendedSlots[0]?.toUpperCase()}
+                            {(STARTER_ATHKAR_SLOTS[mod.id] ?? [mod.recommendedSlots[0] ?? 'fajr'])
+                              .map((s) => SLOT_LABELS[s])
+                              .join(' & ')}
                           </p>
                         </div>
                       </button>
