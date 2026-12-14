@@ -1,9 +1,15 @@
+import crypto from 'crypto';
 import express from 'express';
 import http from 'http';
+import { createRequire } from 'module';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import type WebPushType from 'web-push';
 import { WebSocketServer, WebSocket } from 'ws';
+
+const require = createRequire(import.meta.url);
+const webpush = require('web-push') as typeof WebPushType;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -54,6 +60,209 @@ const rooms = new Map<string, ChallengeRoom>();
 const roomSockets = new Map<string, Set<WebSocket>>();
 const socketMeta = new WeakMap<WebSocket, SocketMeta>();
 const roomTimers = new Map<string, NodeJS.Timeout>();
+
+// --- Web Push Notification Infrastructure (Mobile & Desktop) ---
+interface PushReminderSlot {
+  id: string;
+  time: string; // HH:MM (24-hour local time)
+  title: string;
+  body: string;
+}
+
+interface StoredPushSubscription {
+  subscription: {
+    endpoint: string;
+    expirationTime: number | null;
+    keys: {
+      p256dh: string;
+      auth: string;
+    };
+  };
+  timezone: string;
+  enabled: boolean;
+  slots: PushReminderSlot[];
+  sentKeys: Set<string>;
+  testTimestamps: number[];
+  updatedAt: number;
+}
+
+const MAX_PUSH_SUBSCRIPTIONS = 500;
+const pushSubscriptions = new Map<string, StoredPushSubscription>();
+
+const configuredPublicKey = process.env.VAPID_PUBLIC_KEY?.trim() || '';
+const configuredPrivateKey = process.env.VAPID_PRIVATE_KEY?.trim() || '';
+const vapidSubject = process.env.VAPID_SUBJECT?.trim() || 'mailto:reminders@thikrcycle.app';
+
+const activeVapidKeys =
+  configuredPublicKey && configuredPrivateKey
+    ? { publicKey: configuredPublicKey, privateKey: configuredPrivateKey }
+    : webpush.generateVAPIDKeys();
+
+webpush.setVapidDetails(vapidSubject, activeVapidKeys.publicKey, activeVapidKeys.privateKey);
+
+const ALLOWED_PUSH_HOST_EXACT = new Set([
+  'fcm.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'web.push.apple.com',
+  'api.push.apple.com',
+]);
+
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  '.push.apple.com',
+  '.notify.windows.com',
+  '.push.services.mozilla.com',
+  '.push.samsungosp.com',
+  '.push.opera.com',
+];
+
+function isValidPushEndpoint(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || raw.length < 16 || raw.length > 1024) return false;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password || parsed.port) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (ALLOWED_PUSH_HOST_EXACT.has(host)) return true;
+    return ALLOWED_PUSH_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+  } catch {
+    return false;
+  }
+}
+
+const BASE64URL_RE = /^[A-Za-z0-9_-]{16,256}={0,2}$/;
+
+function parsePushSubscription(raw: unknown): StoredPushSubscription['subscription'] | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (!isValidPushEndpoint(obj.endpoint)) return null;
+  const keys = obj.keys as Record<string, unknown> | undefined;
+  if (!keys || typeof keys !== 'object') return null;
+  if (typeof keys.p256dh !== 'string' || !BASE64URL_RE.test(keys.p256dh)) return null;
+  if (typeof keys.auth !== 'string' || !BASE64URL_RE.test(keys.auth)) return null;
+  return {
+    endpoint: obj.endpoint,
+    expirationTime: typeof obj.expirationTime === 'number' ? obj.expirationTime : null,
+    keys: {
+      p256dh: keys.p256dh,
+      auth: keys.auth,
+    },
+  };
+}
+
+function safeTimingEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function sanitizeTimezone(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 64) return 'UTC';
+  const tz = raw.trim();
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz }).format(new Date());
+    return tz;
+  } catch {
+    return 'UTC';
+  }
+}
+
+const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+function sanitizeReminderSlots(raw: unknown): PushReminderSlot[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: PushReminderSlot[] = [];
+  for (const item of raw.slice(0, 24)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const time = typeof obj.time === 'string' ? obj.time.trim() : '';
+    if (!HHMM_RE.test(time)) continue;
+    const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 40) : `slot-${cleaned.length}`;
+    const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 80) : 'ThikrCycle Reminder';
+    const body =
+      typeof obj.body === 'string'
+        ? obj.body.trim().slice(0, 180)
+        : 'Take a quiet moment for your scheduled adhkar and dua.';
+    if (!title || !body) continue;
+    cleaned.push({ id, time, title, body });
+  }
+  return cleaned;
+}
+
+function getLocalDateAndTime(now: Date, timeZone: string): { date: string; hhmm: string } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const lookup = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
+  const hour = lookup('hour') === '24' ? '00' : lookup('hour');
+  return {
+    date: `${lookup('year')}-${lookup('month')}-${lookup('day')}`,
+    hhmm: `${hour}:${lookup('minute')}`,
+  };
+}
+
+async function dispatchPushMessage(
+  record: StoredPushSubscription,
+  payload: { title: string; body: string; tag: string; url?: string }
+): Promise<{ ok: boolean; expired?: boolean }> {
+  try {
+    await webpush.sendNotification(
+      record.subscription,
+      JSON.stringify({
+        title: payload.title,
+        body: payload.body,
+        tag: payload.tag,
+        url: payload.url || '/',
+      }),
+      { TTL: 300 }
+    );
+    return { ok: true };
+  } catch (err: unknown) {
+    const statusCode =
+      err && typeof err === 'object' && 'statusCode' in err
+        ? Number((err as { statusCode?: number }).statusCode)
+        : 0;
+    if (statusCode === 404 || statusCode === 410) {
+      pushSubscriptions.delete(record.subscription.endpoint);
+      return { ok: false, expired: true };
+    }
+    return { ok: false };
+  }
+}
+
+async function runPushSchedulerTick() {
+  const now = new Date();
+  for (const record of pushSubscriptions.values()) {
+    if (!record.enabled || record.slots.length === 0) continue;
+    const { date, hhmm } = getLocalDateAndTime(now, record.timezone);
+
+    // Prune previous days' sent keys so memory stays small
+    for (const key of record.sentKeys) {
+      if (!key.startsWith(`${date}:`)) {
+        record.sentKeys.delete(key);
+      }
+    }
+
+    for (const slot of record.slots) {
+      if (slot.time !== hhmm) continue;
+      const dedupeKey = `${date}:${slot.id}:${slot.time}`;
+      if (record.sentKeys.has(dedupeKey)) continue;
+      record.sentKeys.add(dedupeKey);
+      await dispatchPushMessage(record, {
+        title: slot.title,
+        body: slot.body,
+        tag: `thikrcycle-${slot.id}`,
+        url: '/',
+      });
+    }
+  }
+}
 
 function generateCode(): string {
   for (let i = 0; i < 10; i++) {
@@ -464,9 +673,146 @@ async function startServer() {
     }
   });
 
+  // --- Mobile & Desktop Web Push Notification Routes ---
+  app.get('/api/push/vapid-public-key', (_req, res) => {
+    res.json({ publicKey: activeVapidKeys.publicKey });
+  });
+
+  app.post('/api/push/subscribe', (req, res) => {
+    const { subscription: rawSub, timezone, enabled = true, slots = [] } = req.body ?? {};
+    const subscription = parsePushSubscription(rawSub);
+    if (!subscription) {
+      res.status(400).json({ error: 'Invalid or unsupported push subscription endpoint.' });
+      return;
+    }
+
+    const existing = pushSubscriptions.get(subscription.endpoint);
+    if (existing && !safeTimingEqual(existing.subscription.keys.auth, subscription.keys.auth)) {
+      res.status(403).json({ error: 'Subscription verification failed.' });
+      return;
+    }
+
+    if (!existing && pushSubscriptions.size >= MAX_PUSH_SUBSCRIPTIONS) {
+      // Evict oldest subscription to keep memory bounded
+      let oldestKey: string | null = null;
+      let oldestTime = Infinity;
+      for (const [k, v] of pushSubscriptions.entries()) {
+        if (v.updatedAt < oldestTime) {
+          oldestTime = v.updatedAt;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey) pushSubscriptions.delete(oldestKey);
+    }
+
+    const cleanSlots = sanitizeReminderSlots(slots);
+    pushSubscriptions.set(subscription.endpoint, {
+      subscription,
+      timezone: sanitizeTimezone(timezone),
+      enabled: Boolean(enabled),
+      slots: cleanSlots,
+      sentKeys: existing?.sentKeys ?? new Set<string>(),
+      testTimestamps: existing?.testTimestamps ?? [],
+      updatedAt: Date.now(),
+    });
+
+    res.json({ ok: true, scheduledSlots: cleanSlots.length });
+  });
+
+  app.post('/api/push/unsubscribe', (req, res) => {
+    const { endpoint, auth } = req.body ?? {};
+    if (!isValidPushEndpoint(endpoint) || typeof auth !== 'string') {
+      res.status(400).json({ error: 'Valid endpoint and auth key are required.' });
+      return;
+    }
+    const existing = pushSubscriptions.get(endpoint);
+    if (existing) {
+      if (!safeTimingEqual(existing.subscription.keys.auth, auth)) {
+        res.status(403).json({ error: 'Subscription verification failed.' });
+        return;
+      }
+      pushSubscriptions.delete(endpoint);
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/push/test', async (req, res) => {
+    const { subscription: rawSub, title, body } = req.body ?? {};
+    const subscription = parsePushSubscription(rawSub);
+    if (!subscription) {
+      res.status(400).json({ error: 'Valid push subscription required.' });
+      return;
+    }
+
+    let record = pushSubscriptions.get(subscription.endpoint);
+    if (record && !safeTimingEqual(record.subscription.keys.auth, subscription.keys.auth)) {
+      res.status(403).json({ error: 'Subscription verification failed.' });
+      return;
+    }
+
+    if (!record) {
+      record = {
+        subscription,
+        timezone: 'UTC',
+        enabled: true,
+        slots: [],
+        sentKeys: new Set<string>(),
+        testTimestamps: [],
+        updatedAt: Date.now(),
+      };
+    }
+
+    const now = Date.now();
+    record.testTimestamps = record.testTimestamps.filter((ts) => now - ts < 60_000);
+    if (record.testTimestamps.length >= 5) {
+      res.status(429).json({ error: 'Please wait a moment before sending another test notification.' });
+      return;
+    }
+    record.testTimestamps.push(now);
+
+    const safeTitle =
+      typeof title === 'string' && title.trim()
+        ? title.trim().slice(0, 80)
+        : 'ThikrCycle Reminder';
+    const safeBody =
+      typeof body === 'string' && body.trim()
+        ? body.trim().slice(0, 180)
+        : 'Take a peaceful moment for your scheduled adhkar and dua.';
+
+    const result = await dispatchPushMessage(record, {
+      title: safeTitle,
+      body: safeBody,
+      tag: 'thikrcycle-test',
+      url: '/',
+    });
+
+    if (!result.ok) {
+      res.status(result.expired ? 410 : 502).json({
+        error: result.expired
+          ? 'Push subscription expired. Please re-enable notifications.'
+          : 'Could not deliver push notification to your device.',
+      });
+      return;
+    }
+
+    res.json({ ok: true });
+  });
+
+  // Check scheduled push reminders every 30 seconds
+  setInterval(() => {
+    void runPushSchedulerTick();
+  }, 30_000);
+
+  // Create HTTP server before Vite so HMR (when enabled) shares port 3000 cleanly
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: { server, path: '/vite-hmr' },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -478,18 +824,12 @@ async function startServer() {
     });
   }
 
-  // Create HTTP server & mount real-time WebSocket server for multi-user Tasbih Challenges
-  const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
-
   server.on('upgrade', (request, socket, head) => {
     const reqUrl = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
     if (reqUrl.pathname === '/ws/challenges') {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
       });
-    } else {
-      socket.destroy();
     }
   });
 

@@ -44,6 +44,12 @@ import { RemindersSheet } from './components/RemindersSheet';
 import { PrayerTimesModal } from './components/PrayerTimesModal';
 import { CycleQuickGuideModal } from './components/CycleQuickGuideModal';
 import { OnboardingFlow, OnboardingResult } from './components/OnboardingFlow';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import {
+  buildReminderSlots,
+  getActivePushSubscription,
+  syncPhoneNotificationSchedule,
+} from './utils/phoneNotifications';
 
 function loadStored<T>(key: string, fallback: T): T {
   try {
@@ -247,7 +253,8 @@ export default function App() {
     open: boolean;
     tab: 'library' | 'dua';
     slot: PrayerSlot;
-  }>({ open: false, tab: 'library', slot: 'fajr' });
+    libraryOnly?: boolean;
+  }>({ open: false, tab: 'library', slot: 'fajr', libraryOnly: false });
   const [showReminders, setShowReminders] = useState(false);
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [showAvatarModal, setShowAvatarModal] = useState(false);
@@ -321,6 +328,78 @@ export default function App() {
   }, [prayerConfig]);
 
   const allModules = useMemo(() => [...INITIAL_ATHKAR, ...customDuas], [customDuas]);
+
+  const activeRemindersEnabled =
+    scheduleMode === '24h' ? reminders.hourlyRemindersEnabled : reminders.stayConnectedMenses;
+
+  const reminderSlots = useMemo(
+    () =>
+      buildReminderSlots({
+        scheduleMode,
+        schedule,
+        modules: allModules,
+        prayerTimes24: prayerConfig.times24,
+        isOnPeriod: cycle.isCurrentlyOnPeriod,
+      }),
+    [scheduleMode, schedule, allModules, prayerConfig.times24, cycle.isCurrentlyOnPeriod]
+  );
+
+  // Keep active phone Web Push subscription synced whenever schedule, prayer times, or toggles change
+  useEffect(() => {
+    void syncPhoneNotificationSchedule(reminderSlots, activeRemindersEnabled);
+  }, [reminderSlots, activeRemindersEnabled]);
+
+  // Foreground notification backup for devices with Notification permission but no PushManager subscription
+  useEffect(() => {
+    if (!activeRemindersEnabled || reminderSlots.length === 0) return;
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+
+    const firedToday = new Set<string>();
+    const checkLocalReminders = async () => {
+      // Skip foreground local firing if Web Push is already subscribed so the user never gets duplicates
+      const activePush = await getActivePushSubscription();
+      if (activePush) return;
+
+      const now = new Date();
+      const ymd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+        now.getDate()
+      ).padStart(2, '0')}`;
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(
+        2,
+        '0'
+      )}`;
+
+      for (const slot of reminderSlots) {
+        if (slot.time !== hhmm) continue;
+        const key = `${ymd}:${slot.id}:${slot.time}`;
+        if (firedToday.has(key)) continue;
+        firedToday.add(key);
+
+        try {
+          const reg = await navigator.serviceWorker?.getRegistration();
+          if (reg) {
+            await reg.showNotification(slot.title, {
+              body: slot.body,
+              icon: '/pwa-192x192.png',
+              badge: '/pwa-192x192.png',
+              tag: `thikrcycle-${slot.id}`,
+              data: { url: '/' },
+            });
+          } else {
+            new Notification(slot.title, { body: slot.body, icon: '/pwa-192x192.png' });
+          }
+        } catch {
+          // Ignore browser display errors
+        }
+      }
+    };
+
+    const interval = window.setInterval(() => {
+      void checkLocalReminders();
+    }, 30_000);
+    return () => window.clearInterval(interval);
+  }, [activeRemindersEnabled, reminderSlots]);
 
   const handleOnboardingComplete = (result: OnboardingResult) => {
     const now = new Date();
@@ -422,13 +501,18 @@ export default function App() {
     dua: AthkarModule,
     slot: PrayerSlot,
     hourSlot: number,
-    favorite: boolean
+    favorite: boolean,
+    scheduleAlso = true
   ) => {
     setCustomDuas((prev) => [dua, ...prev]);
     if (favorite) {
       setFavoriteIds((prev) => [dua.id, ...prev]);
     }
-    handleScheduleAthkar(dua, slot, hourSlot);
+    if (scheduleAlso) {
+      handleScheduleAthkar(dua, slot, hourSlot);
+    } else {
+      showToast(`Saved "${dua.title}" to Dua Library`);
+    }
   };
 
   const handleDeleteCustomDua = (duaId: string) => {
@@ -711,6 +795,8 @@ export default function App() {
             {todayBeadsTotal} beads remembered today
           </p>
 
+          <PWAInstallButton fullWidth />
+
           <button
             type="button"
             onClick={() => setPreviewingOnboarding(true)}
@@ -754,6 +840,7 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              <PWAInstallButton compact />
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -879,8 +966,11 @@ export default function App() {
                     PRAYER_TIMES.find((p) => p.id === defaultSlot)?.defaultHour ?? 5;
                   handleScheduleAthkar(mod, defaultSlot, defaultHour);
                 }}
+                onOpenCreateLibraryDua={() =>
+                  setAddModalState({ open: true, tab: 'dua', slot: 'fajr', libraryOnly: true })
+                }
                 onOpenBlankDuaForSlot={(slot) =>
-                  setAddModalState({ open: true, tab: 'dua', slot })
+                  setAddModalState({ open: true, tab: 'dua', slot, libraryOnly: false })
                 }
                 onDeleteCustomDua={handleDeleteCustomDua}
               />
@@ -942,8 +1032,9 @@ export default function App() {
             prayerTimes={prayerTimes}
             initialTab={addModalState.tab}
             initialSlot={addModalState.slot}
+            libraryOnly={Boolean(addModalState.libraryOnly)}
             scheduleMode={scheduleMode}
-            onClose={() => setAddModalState((prev) => ({ ...prev, open: false }))}
+            onClose={() => setAddModalState((prev) => ({ ...prev, open: false, libraryOnly: false }))}
             onScheduleAthkar={handleScheduleAthkar}
             onCreateCustomDua={handleCreateCustomDua}
           />
@@ -960,6 +1051,7 @@ export default function App() {
             scheduleMode={scheduleMode}
             scheduledCount={schedule.length}
             reminders={reminders}
+            reminderSlots={reminderSlots}
             onUpdateReminders={setReminders}
             onTestReminder={showToast}
             onReplayOnboarding={() => {

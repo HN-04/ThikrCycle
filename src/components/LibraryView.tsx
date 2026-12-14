@@ -10,6 +10,7 @@ interface LibraryViewProps {
   onToggleFavorite: (moduleId: string) => void;
   onOpenModule: (module: AthkarModule) => void;
   onQuickSchedule: (module: AthkarModule) => void;
+  onOpenCreateLibraryDua: () => void;
   onOpenBlankDuaForSlot: (slot: PrayerSlot) => void;
   onDeleteCustomDua: (duaId: string) => void;
 }
@@ -29,6 +30,7 @@ export function LibraryView({
   onToggleFavorite,
   onOpenModule,
   onQuickSchedule,
+  onOpenCreateLibraryDua,
   onOpenBlankDuaForSlot,
   onDeleteCustomDua,
 }: LibraryViewProps) {
@@ -240,7 +242,7 @@ export function LibraryView({
           <h2 className="text-xl font-extrabold text-[#1C191A] dark:text-[#F4EFF0]">Athkar Library</h2>
           <button
             type="button"
-            onClick={() => onOpenBlankDuaForSlot('fajr')}
+            onClick={onOpenCreateLibraryDua}
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#F3F0EE] dark:bg-[#272325] px-4 text-xs font-bold text-[#1C191A] dark:text-[#F4EFF0] hover:bg-[#EAE5E3] dark:hover:bg-[#332E30] transition-colors cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5 text-[#8B5D66] dark:text-[#C5939D]" />

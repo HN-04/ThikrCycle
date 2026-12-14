@@ -10,10 +10,17 @@ interface AddModuleModalProps {
   prayerTimes: PrayerTimeInfo[];
   initialTab?: 'library' | 'dua';
   initialSlot?: PrayerSlot;
+  libraryOnly?: boolean;
   scheduleMode: 'salah' | '24h';
   onClose: () => void;
   onScheduleAthkar: (module: AthkarModule, slot: PrayerSlot, hourSlot: number) => void;
-  onCreateCustomDua: (dua: AthkarModule, slot: PrayerSlot, hourSlot: number, favorite: boolean) => void;
+  onCreateCustomDua: (
+    dua: AthkarModule,
+    slot: PrayerSlot,
+    hourSlot: number,
+    favorite: boolean,
+    scheduleAlso: boolean
+  ) => void;
 }
 
 interface PendingRecommendation {
@@ -31,12 +38,13 @@ export function AddModuleModal({
   prayerTimes,
   initialTab = 'library',
   initialSlot = 'fajr',
+  libraryOnly = false,
   scheduleMode,
   onClose,
   onScheduleAthkar,
   onCreateCustomDua,
 }: AddModuleModalProps) {
-  const [tab, setTab] = useState<'library' | 'dua'>(initialTab);
+  const [tab, setTab] = useState<'library' | 'dua'>(libraryOnly ? 'dua' : initialTab);
   const [selectedSlot, setSelectedSlot] = useState<PrayerSlot>(initialSlot);
   const [selectedHour, setSelectedHour] = useState<number>(
     prayerTimes.find((p) => p.id === initialSlot)?.defaultHour ?? 5
@@ -101,6 +109,12 @@ export function AddModuleModal({
       isCustomDua: true,
     };
 
+    if (libraryOnly) {
+      onCreateCustomDua(newDua, selectedSlot, selectedHour, duaFavorite, false);
+      onClose();
+      return;
+    }
+
     // Recommend a blessed dua time when scheduling a personal dua!
     const dayOfWeek = new Date().getDay(); // 3 = Wednesday, 5 = Friday
     let suggestedSlot: PrayerSlot = 'fajr';
@@ -121,7 +135,7 @@ export function AddModuleModal({
         'Personal duas are especially beloved before Fajr (last third of the night) or around Asr/Adhan windows. Would you like to place it at Fajr?';
     } else {
       // Already in a top blessed slot
-      onCreateCustomDua(newDua, selectedSlot, selectedHour, duaFavorite);
+      onCreateCustomDua(newDua, selectedSlot, selectedHour, duaFavorite, true);
       onClose();
       return;
     }
@@ -139,7 +153,7 @@ export function AddModuleModal({
       return;
     }
 
-    onCreateCustomDua(newDua, selectedSlot, selectedHour, duaFavorite);
+    onCreateCustomDua(newDua, selectedSlot, selectedHour, duaFavorite, true);
     onClose();
   };
 
@@ -153,7 +167,13 @@ export function AddModuleModal({
     if (recommendation.kind === 'athkar') {
       onScheduleAthkar(recommendation.module, finalSlot, finalHour);
     } else {
-      onCreateCustomDua(recommendation.module, finalSlot, finalHour, Boolean(recommendation.favorite));
+      onCreateCustomDua(
+        recommendation.module,
+        finalSlot,
+        finalHour,
+        Boolean(recommendation.favorite),
+        true
+      );
     }
     setRecommendation(null);
     onClose();
@@ -183,85 +203,91 @@ export function AddModuleModal({
 
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-4 pb-3">
-          <h2 className="text-xl font-extrabold text-[#1C191A] dark:text-[#F4EFF0]">Add Module</h2>
+          <h2 className="text-xl font-extrabold text-[#1C191A] dark:text-[#F4EFF0]">
+            {libraryOnly ? 'Write Custom Dua' : 'Add Module'}
+          </h2>
           <button
             type="button"
             onClick={onClose}
             className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F3F0EE] dark:bg-[#2A2527] text-[#1C191A] dark:text-[#F4EFF0] hover:bg-[#EAE5E3] dark:hover:bg-[#353032] transition-colors cursor-pointer"
-            aria-label="Close Add Module"
+            aria-label={libraryOnly ? 'Close Write Custom Dua' : 'Close Add Module'}
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         <div className="px-6 pb-6 space-y-5">
-          {/* Segmented Switcher: Athkar Library | Blank Dua */}
-          <div className="grid grid-cols-2 gap-1.5 rounded-full bg-[#F3F0EE] dark:bg-[#262224] p-1">
-            <button
-              type="button"
-              onClick={() => setTab('library')}
-              className={`min-h-[40px] rounded-full text-sm font-bold transition-all cursor-pointer ${
-                tab === 'library'
-                  ? 'bg-[#1C191A] text-white dark:bg-[#F4EFF0] dark:text-[#141213] shadow-xs'
-                  : 'text-[#6E686A] dark:text-[#A49C9F] hover:text-[#1C191A] dark:hover:text-[#F4EFF0]'
-              }`}
-            >
-              Athkar Library
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('dua')}
-              className={`min-h-[40px] rounded-full text-sm font-bold transition-all cursor-pointer ${
-                tab === 'dua'
-                  ? 'bg-[#1C191A] text-white dark:bg-[#F4EFF0] dark:text-[#141213] shadow-xs'
-                  : 'text-[#6E686A] dark:text-[#A49C9F] hover:text-[#1C191A] dark:hover:text-[#F4EFF0]'
-              }`}
-            >
-              Blank Dua
-            </button>
-          </div>
-
-          {/* Time Slot Picker */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex items-center gap-2 rounded-full bg-[#F4F1F0] dark:bg-[#272325] px-4 py-2 text-sm font-semibold text-[#1C191A] dark:text-[#F4EFF0]">
-              <Clock className="h-4 w-4 text-[#8B5D66] dark:text-[#C5939D]" />
-              <label htmlFor="slot-select" className="text-[#6E686A] dark:text-[#A49C9F] font-medium">
-                Around:
-              </label>
-              <select
-                id="slot-select"
-                value={selectedSlot}
-                onChange={(e) => handleSlotChange(e.target.value as PrayerSlot)}
-                className="bg-transparent font-bold text-[#1C191A] dark:text-[#F4EFF0] focus:outline-none cursor-pointer"
-              >
-                {prayerTimes.map((p) => (
-                  <option key={p.id} value={p.id} className="bg-white dark:bg-[#1D1A1C] text-[#1C191A] dark:text-[#F4EFF0]">
-                    {p.label} ({p.timeLabel})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {scheduleMode === '24h' && (
-              <div className="inline-flex items-center gap-2 rounded-full bg-[#F4F1F0] dark:bg-[#272325] px-4 py-2 text-sm font-semibold text-[#1C191A] dark:text-[#F4EFF0]">
-                <label htmlFor="hour-select" className="text-[#6E686A] dark:text-[#A49C9F] font-medium">
-                  Hour:
-                </label>
-                <select
-                  id="hour-select"
-                  value={selectedHour}
-                  onChange={(e) => setSelectedHour(Number(e.target.value))}
-                  className="bg-transparent font-bold text-[#1C191A] dark:text-[#F4EFF0] focus:outline-none cursor-pointer"
+          {!libraryOnly && (
+            <>
+              {/* Segmented Switcher: Athkar Library | Blank Dua */}
+              <div className="grid grid-cols-2 gap-1.5 rounded-full bg-[#F3F0EE] dark:bg-[#262224] p-1">
+                <button
+                  type="button"
+                  onClick={() => setTab('library')}
+                  className={`min-h-[40px] rounded-full text-sm font-bold transition-all cursor-pointer ${
+                    tab === 'library'
+                      ? 'bg-[#1C191A] text-white dark:bg-[#F4EFF0] dark:text-[#141213] shadow-xs'
+                      : 'text-[#6E686A] dark:text-[#A49C9F] hover:text-[#1C191A] dark:hover:text-[#F4EFF0]'
+                  }`}
                 >
-                  {HOURS_24.map((h) => (
-                    <option key={h} value={h} className="bg-white dark:bg-[#1D1A1C] text-[#1C191A] dark:text-[#F4EFF0]">
-                      {formatHourLabel(h)}
-                    </option>
-                  ))}
-                </select>
+                  Athkar Library
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('dua')}
+                  className={`min-h-[40px] rounded-full text-sm font-bold transition-all cursor-pointer ${
+                    tab === 'dua'
+                      ? 'bg-[#1C191A] text-white dark:bg-[#F4EFF0] dark:text-[#141213] shadow-xs'
+                      : 'text-[#6E686A] dark:text-[#A49C9F] hover:text-[#1C191A] dark:hover:text-[#F4EFF0]'
+                  }`}
+                >
+                  Blank Dua
+                </button>
               </div>
-            )}
-          </div>
+
+              {/* Time Slot Picker */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="inline-flex items-center gap-2 rounded-full bg-[#F4F1F0] dark:bg-[#272325] px-4 py-2 text-sm font-semibold text-[#1C191A] dark:text-[#F4EFF0]">
+                  <Clock className="h-4 w-4 text-[#8B5D66] dark:text-[#C5939D]" />
+                  <label htmlFor="slot-select" className="text-[#6E686A] dark:text-[#A49C9F] font-medium">
+                    Around:
+                  </label>
+                  <select
+                    id="slot-select"
+                    value={selectedSlot}
+                    onChange={(e) => handleSlotChange(e.target.value as PrayerSlot)}
+                    className="bg-transparent font-bold text-[#1C191A] dark:text-[#F4EFF0] focus:outline-none cursor-pointer"
+                  >
+                    {prayerTimes.map((p) => (
+                      <option key={p.id} value={p.id} className="bg-white dark:bg-[#1D1A1C] text-[#1C191A] dark:text-[#F4EFF0]">
+                        {p.label} ({p.timeLabel})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {scheduleMode === '24h' && (
+                  <div className="inline-flex items-center gap-2 rounded-full bg-[#F4F1F0] dark:bg-[#272325] px-4 py-2 text-sm font-semibold text-[#1C191A] dark:text-[#F4EFF0]">
+                    <label htmlFor="hour-select" className="text-[#6E686A] dark:text-[#A49C9F] font-medium">
+                      Hour:
+                    </label>
+                    <select
+                      id="hour-select"
+                      value={selectedHour}
+                      onChange={(e) => setSelectedHour(Number(e.target.value))}
+                      className="bg-transparent font-bold text-[#1C191A] dark:text-[#F4EFF0] focus:outline-none cursor-pointer"
+                    >
+                      {HOURS_24.map((h) => (
+                        <option key={h} value={h} className="bg-white dark:bg-[#1D1A1C] text-[#1C191A] dark:text-[#F4EFF0]">
+                          {formatHourLabel(h)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
 
           {tab === 'library' ? (
             <div className="space-y-3">
@@ -312,7 +338,9 @@ export function AddModuleModal({
               <div>
                 <h3 className="text-base font-bold text-[#1C191A] dark:text-[#F4EFF0]">Create Custom Dua</h3>
                 <p className="text-xs text-[#6E686A] dark:text-[#A49C9F]">
-                  Write a personal supplication or reflection to keep in your daily routine
+                  {libraryOnly
+                    ? 'Save a personal supplication under Dua in your Library'
+                    : 'Write a personal supplication to schedule today and save to your Library'}
                 </p>
               </div>
 
@@ -360,19 +388,21 @@ export function AddModuleModal({
                 />
               </div>
 
-              {/* Quick Blessed Dua Time Hint */}
-              <div className="rounded-2xl bg-[#F7F3EA] dark:bg-[#26211E] p-3.5 text-xs text-[#524C4E] dark:text-[#C5BDB0] leading-relaxed">
-                <strong className="font-bold text-[#1C191A] dark:text-[#F4EFF0]">Blessed Dua Times:</strong>{' '}
-                {BLESSED_DUA_TIMES.slice(0, 4)
-                  .map((b) => b.title)
-                  .join(' · ')}
-              </div>
+              {!libraryOnly && (
+                /* Quick Blessed Dua Time Hint */
+                <div className="rounded-2xl bg-[#F7F3EA] dark:bg-[#26211E] p-3.5 text-xs text-[#524C4E] dark:text-[#C5BDB0] leading-relaxed">
+                  <strong className="font-bold text-[#1C191A] dark:text-[#F4EFF0]">Blessed Dua Times:</strong>{' '}
+                  {BLESSED_DUA_TIMES.slice(0, 4)
+                    .map((b) => b.title)
+                    .join(' · ')}
+                </div>
+              )}
 
               <button
                 type="submit"
                 className="btn-pastel-rose w-full min-h-[52px] rounded-full text-white font-bold text-base cursor-pointer"
               >
-                Add to Schedule
+                {libraryOnly ? 'Save to Dua Library' : 'Add to Schedule & Library'}
               </button>
             </form>
           )}
